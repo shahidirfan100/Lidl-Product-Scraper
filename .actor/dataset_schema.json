@@ -1,0 +1,97 @@
+{
+    "actorSpecification": 1,
+    "views": {
+        "overview": {
+            "title": "Overview",
+            "transformation": {
+                "fields": [
+                    "rank",
+                    "name",
+                    "product_url",
+                    "description",
+                    "current_price",
+                    "regular_price",
+                    "promotion_price",
+                    "currency",
+                    "primary_image_url",
+                    "gtin",
+                    "item_id",
+                    "product_id",
+                    "stock_status_code",
+                    "merchandising_module",
+                    "aisle",
+                    "store_id"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "rank": {
+                        "label": "Rank",
+                        "format": "number"
+                    },
+                    "name": {
+                        "label": "Product",
+                        "format": "text"
+                    },
+                    "product_url": {
+                        "label": "Product URL",
+                        "format": "link"
+                    },
+                    "description": {
+                        "label": "Description",
+                        "format": "text"
+                    },
+                    "current_price": {
+                        "label": "Current Price",
+                        "format": "number"
+                    },
+                    "regular_price": {
+                        "label": "Regular Price",
+                        "format": "number"
+                    },
+                    "promotion_price": {
+                        "label": "Promotion Price",
+                        "format": "number"
+                    },
+                    "currency": {
+                        "label": "Currency",
+                        "format": "text"
+                    },
+                    "primary_image_url": {
+                        "label": "Image",
+                        "format": "image"
+                    },
+                    "gtin": {
+                        "label": "GTIN",
+                        "format": "text"
+                    },
+                    "item_id": {
+                        "label": "Item ID",
+                        "format": "text"
+                    },
+                    "product_id": {
+                        "label": "Product ID",
+                        "format": "text"
+                    },
+                    "stock_status_code": {
+                        "label": "Stock",
+                        "format": "text"
+                    },
+                    "merchandising_module": {
+                        "label": "Module",
+                        "format": "text"
+                    },
+                    "aisle": {
+                        "label": "Aisle",
+                        "format": "number"
+                    },
+                    "store_id": {
+                        "label": "Store ID",
+                        "format": "text"
+                    }
+                }
+            }
+        }
+    }
+}

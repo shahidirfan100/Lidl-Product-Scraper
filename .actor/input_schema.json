@@ -1,0 +1,51 @@
+{
+    "title": "Lidl Product Scraper",
+    "description": "Collect Lidl US product data from a Lidl URL or search keyword.",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "url": {
+            "title": "Lidl URL",
+            "type": "string",
+            "description": "Supported examples: Lidl search URL, product list URL, product detail URL, or supported mobile API URL.",
+            "editor": "textfield",
+            "prefill": "https://www.lidl.com/search/products/milk"
+        },
+        "keyword": {
+            "title": "Keyword",
+            "type": "string",
+            "description": "Search term used when URL is not provided.",
+            "editor": "textfield",
+            "prefill": "milk"
+        },
+        "results_wanted": {
+            "title": "Results wanted",
+            "type": "integer",
+            "description": "Maximum number of products to collect.",
+            "minimum": 1,
+            "default": 20,
+            "prefill": 20,
+            "editor": "number"
+        },
+        "max_pages": {
+            "title": "Max pages",
+            "type": "integer",
+            "description": "Safety cap for paginated requests.",
+            "minimum": 1,
+            "default": 5,
+            "prefill": 3,
+            "editor": "number"
+        },
+        "proxyConfiguration": {
+            "title": "Proxy configuration",
+            "type": "object",
+            "description": "Optional proxy settings.",
+            "editor": "proxy",
+            "default": {
+                "useApifyProxy": false
+            }
+        }
+    },
+    "required": [],
+    "additionalProperties": false
+}
