@@ -1,11 +1,10 @@
-import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { Actor, log } from 'apify';
 import { load as cheerioLoad } from 'cheerio';
 import { Dataset } from 'crawlee';
-import { gotScraping } from 'got-scraping';
+import { Impit } from 'impit';
 
 const LIDL_WEB_ORIGIN = 'https://www.lidl.com';
 const LIDL_API_ORIGIN = 'https://mobileapi.lidl.com';
@@ -14,22 +13,6 @@ const DEFAULT_MAX_PAGES = 5;
 const DEFAULT_STORE_ID = 'US01053';
 const MAX_PAGE_SIZE = 50;
 const MAX_REQUEST_ATTEMPTS = 3;
-const STEALTH_CLIENT = gotScraping.extend({
-    http2: false,
-    responseType: 'json',
-    timeout: { request: 30000 },
-    retry: { limit: 0 },
-    useHeaderGenerator: true,
-    headerGeneratorOptions: {
-        browsers: [
-            { name: 'firefox', minVersion: 136, maxVersion: 147 },
-            { name: 'chrome', minVersion: 136, maxVersion: 137 },
-        ],
-        devices: ['desktop'],
-        locales: ['en-US', 'en'],
-        operatingSystems: ['windows', 'macos'],
-    },
-});
 
 await Actor.init();
 
@@ -55,6 +38,14 @@ const proxyConfiguration = proxyConfigurationInput
     ? await Actor.createProxyConfiguration(proxyConfigurationInput)
     : undefined;
 
+const proxyUrl = proxyConfiguration ? await proxyConfiguration.newUrl() : undefined;
+
+const client = new Impit({
+    browser: 'chrome',
+    ignoreTlsErrors: true,
+    ...(proxyUrl && { proxyUrl }),
+});
+
 const source = resolveSource({ url, keyword, storeId });
 log.info(`Resolved source mode: ${source.mode}`);
 
@@ -63,11 +54,10 @@ let pageCount = 0;
 let nextPath = source.initialPath;
 let currentOffset = source.initialOffset;
 let detailRecord;
-let headerSessionToken = createHeaderSessionToken();
 
 while (savedCount < resultsWanted && pageCount < maxPages && (nextPath || source.mode === 'detail')) {
     if (source.mode === 'detail') {
-        detailRecord = await fetchJson(buildApiUrl(nextPath), proxyConfiguration, source);
+        detailRecord = await fetchJson(buildApiUrl(nextPath), source);
         const cleanedItem = mapProduct(detailRecord, {
             rank: 1,
             source,
@@ -92,7 +82,7 @@ while (savedCount < resultsWanted && pageCount < maxPages && (nextPath || source
     });
 
     log.info(`Fetching page ${pageCount}`);
-    const response = await fetchJson(apiUrl, proxyConfiguration, source);
+    const response = await fetchJson(apiUrl, source);
     const rawResults = Array.isArray(response?.results) ? response.results : [];
 
     if (!rawResults.length) {
@@ -293,29 +283,42 @@ function buildApiUrl(pathOrUrl) {
     return new URL(pathOrUrl, LIDL_API_ORIGIN).href;
 }
 
-async function fetchJson(urlToFetch, proxyConfig, sourceInfo) {
+async function fetchJson(urlToFetch, sourceInfo) {
     let lastError;
 
     for (let attempt = 1; attempt <= MAX_REQUEST_ATTEMPTS; attempt++) {
         try {
-            const proxyUrl = proxyConfig ? await proxyConfig.newUrl() : undefined;
-            const response = await STEALTH_CLIENT({
-                url: urlToFetch,
-                proxyUrl,
-                sessionToken: headerSessionToken,
-                headers: buildBrowserLikeHeaders(urlToFetch, sourceInfo),
+            const response = await client.fetch(urlToFetch, {
+                headers: buildApiHeaders(urlToFetch, sourceInfo),
             });
 
-            return response.body;
+            if (response.status === 429) {
+                const retryAfter = response.headers.get('retry-after');
+                const waitMs = retryAfter
+                    ? parseInt(retryAfter, 10) * 1000 + Math.floor(Math.random() * 1000)
+                    : attempt * 5000 + Math.floor(Math.random() * 3000);
+                log.warning(`Rate limited, retrying in ${Math.round(waitMs / 1000)}s (attempt ${attempt})`);
+                await Actor.utils.sleep(waitMs);
+                continue;
+            }
+
+            if (response.status === 403) {
+                throw new Error('HTTP 403 blocked');
+            }
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+
+            return await response.json();
         } catch (error) {
             lastError = error;
-            headerSessionToken = createHeaderSessionToken();
 
             if (attempt === MAX_REQUEST_ATTEMPTS) {
                 break;
             }
 
-            const delayMs = attempt * 1000 + Math.floor(Math.random() * 750);
+            const delayMs = attempt * 2000 + Math.floor(Math.random() * 1000);
             log.warning(`Request attempt ${attempt} failed: ${error.message}. Retrying in ${delayMs}ms.`);
             await Actor.utils.sleep(delayMs);
         }
@@ -324,24 +327,14 @@ async function fetchJson(urlToFetch, proxyConfig, sourceInfo) {
     throw lastError;
 }
 
-function buildBrowserLikeHeaders(urlToFetch, sourceInfo) {
-    const requestUrl = new URL(urlToFetch);
+function buildApiHeaders(urlToFetch, sourceInfo) {
     const refererUrl = sourceInfo?.webUrl || `${LIDL_WEB_ORIGIN}/products`;
 
     return cleanValue({
         accept: 'application/json, text/plain, */*',
         origin: LIDL_WEB_ORIGIN,
-        priority: 'u=1, i',
         referer: refererUrl,
-        'sec-fetch-dest': 'empty',
-        'sec-fetch-mode': 'cors',
-        'sec-fetch-site': requestUrl.origin === LIDL_API_ORIGIN ? 'same-site' : 'same-origin',
-        'x-requested-with': 'XMLHttpRequest',
     });
-}
-
-function createHeaderSessionToken() {
-    return { id: randomUUID() };
 }
 
 function mapProduct(product, { rank, source: sourceInfo, storeId: resolvedStoreId, totalResults }) {

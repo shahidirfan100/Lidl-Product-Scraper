@@ -36,15 +36,6 @@
             "prefill": 3,
             "editor": "number"
         },
-        "proxyConfiguration": {
-            "title": "Proxy configuration",
-            "type": "object",
-            "description": "Optional proxy settings.",
-            "editor": "proxy",
-            "default": {
-                "useApifyProxy": false
-            }
-        }
     },
     "required": [],
     "additionalProperties": false
