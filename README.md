@@ -1,46 +1,58 @@
-# Lidl Product Scraper
+## What does Lidl Product Scraper do?
 
-Extract comprehensive product data from Lidl US including prices, images, GTINs, stock status, merchandising details, and full product descriptions. Collect results by keyword search or from any supported Lidl page type for catalog analysis, pricing research, and assortment monitoring.
+Collect comprehensive product data from Lidl US including prices, images, GTINs, stock status, merchandising details, and full product descriptions. Provide a Lidl search URL, product listing, product detail page, or a keyword, and the Actor returns structured product records ready for analysis, monitoring, or database enrichment.
 
-## Features
+## Why use Lidl Product Scraper?
 
-- **Keyword and URL input** - Start with any search term, a Lidl search URL, product listing, or a single product detail page
-- **Rich product coverage** - Pricing data (current, regular, promotion, myLidl, upcoming), package dimensions, origin details, allergens, ingredients, and more
-- **Automatic pagination** - Collect products across multiple pages with configurable result and page limits
-- **Clean output** - Only fields with actual values appear in your dataset, making exports easier to work with
-- **Multiple source modes** - Search, category listing, item lookup, and single product detail modes built in
+- **Structured product datasets** - Collect clean product records with pricing, dimensions, ingredients, allergens, identifiers, and images without manual copy-paste.
+- **Automation-ready output** - Export results to JSON, CSV, Excel, XML, or connect them to Google Sheets, Airtable, Make, or Zapier.
+- **Price and stock monitoring** - Track current, regular, promotional, myLidl member, and upcoming prices across repeated runs.
+- **Use-case fit** - Supports price monitoring, assortment analysis, product research, and catalog enrichment workflows.
 
-## Use Cases
+## What data can you extract from Lidl US?
 
-### Price Monitoring
-Track current, regular, and promotional prices across repeated runs. Compare pricing changes by category or keyword to identify trends and promotions.
+| Field | Description |
+|-------|-------------|
+| `name` | Product name |
+| `current_price` | Current selling price |
+| `regular_price` | Regular price |
+| `promotion_price` | Promotional price |
+| `myLidl_price` | myLidl member price |
+| `upcoming_price` | Upcoming price |
+| `currency` | Currency code |
+| `gtin` | Primary GTIN |
+| `stock_status_code` | Stock status (INSTOCK, etc.) |
+| `product_url` | Lidl product detail page |
+| `primary_image_url` | Main product image |
+| `description` | Short package description |
+| `allergens` | Listed allergens |
+| `ingredients` | Listed ingredients |
+| `origin_country` | Country of origin |
+| `brand_names` | Brand names |
+| `merchandising_module` | In-store module description |
 
-### Assortment Analysis
-Build structured product catalogs with GTINs, package types, merchandising modules, and aisle placement to understand Lidl's product mix.
+## How to use Lidl Product Scraper
 
-### Product Research
-Collect descriptions, ingredients, allergens, and origin data for internal databases, competitive intelligence, or supply chain research.
-
-### Catalog Enrichment
-Use the structured output to enrich existing product catalogs with Lidl-specific identifiers, pricing, and image assets.
-
----
+1. Open the Actor on Apify Store.
+2. Provide a Lidl URL or a search keyword.
+3. Set the result limit and optional page cap.
+4. Run the Actor.
+5. Download the dataset or connect it to your workflow.
 
 ## Input Parameters
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `url` | String | No | `https://www.lidl.com/search/products/milk` | Lidl search, product list, product detail, or supported API URL |
+| `url` | String | No | `https://www.lidl.com/search/products/milk` | Lidl search URL, product list URL, product detail URL, or supported mobile API URL |
 | `keyword` | String | No | `milk` | Search term used when `url` is not provided |
-| `results_wanted` | Integer | No | `20` | Maximum products to collect |
-| `max_pages` | Integer | No | `5` | Pagination safety limit |
-At least one of `url` or `keyword` must be supplied. When both are provided, `url` takes priority.
+| `results_wanted` | Integer | No | `20` | Maximum number of products to collect |
+| `max_pages` | Integer | No | `5` | Safety cap for paginated requests |
 
----
+At least one of `url` or `keyword` must be supplied. When both are provided, `url` takes priority.
 
 ## Output Data
 
-Each dataset item may contain:
+Each dataset item may contain these fields. Fields without actual values are omitted from your output.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -93,10 +105,6 @@ Each dataset item may contain:
 | `contains_alcohol` | Boolean | Alcohol content flag |
 | `bogo_info` | Object | Buy-one-get-one details |
 
-Only fields with actual values are saved in your dataset.
-
----
-
 ## Usage Examples
 
 ### Search by Keyword
@@ -145,8 +153,6 @@ Get full data for one product:
 }
 ```
 
----
-
 ## Sample Output
 
 ```json
@@ -173,90 +179,92 @@ Get full data for one product:
 }
 ```
 
----
-
 ## Tips for Best Results
 
-### Start Small First
-- Use `results_wanted: 20` on your first run to verify the output matches your needs
-- Increase limits after confirming field coverage
-
-### Choose the Right URL Type
-- Search URLs for keyword-focused extractions
-- Product listing URLs for broad category coverage
-- Product detail URLs for individual product lookups
-
-### Control Collection Size
-- Set `max_pages` as a safety limit to prevent overly long runs
-- Adjust both `results_wanted` and `max_pages` to balance runtime against data volume
-
----
+- Start with a smaller result limit on your first run to verify the output matches your needs. Increase limits after confirming field coverage.
+- Use search URLs for keyword-focused extractions, product listing URLs for broad category coverage, and product detail URLs for individual product lookups.
+- Set `max_pages` as a safety limit to prevent overly long runs. Adjust both `results_wanted` and `max_pages` to balance runtime against data volume.
+- Some fields may be empty when the source page does not publish that information. Check multiple results before assuming the Actor failed.
 
 ## Integrations
 
-Connect your data with:
-
-- **Google Sheets** - Build trackable pricing and product spreadsheets
-- **Airtable** - Create searchable product databases
-- **Make** - Design automated monitoring workflows
-- **Zapier** - Route product updates into your business tools
-- **Webhooks** - Forward datasets into custom pipelines
+- **Google Sheets** - Build trackable pricing and product spreadsheets.
+- **Airtable** - Create searchable product databases.
+- **Make** - Design automated monitoring workflows.
+- **Zapier** - Route product updates into your business tools.
+- **Webhooks** - Forward datasets into custom pipelines.
+- **API** - Access datasets programmatically from your own systems.
 
 ### Export Formats
 
-- **JSON** - For APIs, scripts, and programmatic use
-- **CSV** - For spreadsheet-based analysis
-- **Excel** - For business reporting and charting
-- **XML** - For external system integrations
-
----
+- **JSON** - For APIs, scripts, and programmatic use.
+- **CSV** - For spreadsheet-based analysis.
+- **Excel** - For business reporting and charting.
+- **XML** - For external system integrations.
 
 ## Frequently Asked Questions
 
 ### Can I search by keyword instead of URL?
-Yes. Provide the `keyword` field with any search term, and the actor collects results from Lidl search.
+
+Yes. Provide the `keyword` field with any search term, and the Actor collects results from Lidl search.
 
 ### Which Lidl page types are supported?
-Search pages, product listing pages with categories, product detail pages, and the equivalent mobile API URLs all work with this actor.
+
+Search pages, product listing pages with categories, product detail pages, and the equivalent mobile API URLs all work with this Actor.
 
 ### What happens when both url and keyword are set?
+
 The `url` field takes priority. This lets you use a specific page while still having the keyword available for reference.
 
 ### How many products can I collect?
-There is no hard limit. Use `results_wanted` to cap the total, and `max_pages` to limit how many paginated requests the actor makes.
+
+There is no hard limit. Use `results_wanted` to cap the total, and `max_pages` to limit how many paginated requests the Actor makes.
 
 ### Are empty or null fields included in the output?
+
 No. Fields without real values are omitted before storage so your exports stay clean and focused.
 
 ### Does this work with Lidl stores outside the US?
-The actor defaults to the US store context. Different store IDs may produce results for other Lidl markets, but US is the primary target.
 
-### How fast does the actor complete?
+The Actor defaults to the US store context. Different store IDs may produce results for other Lidl markets, but US is the primary target.
+
+### How fast does the Actor complete?
+
 With default settings (20 results), it typically finishes in seconds. Larger collections scale predictably with the number of pages needed.
 
 ### Can I schedule regular runs?
-Yes. Apify schedules let you run this actor daily or weekly to track pricing and availability changes over time.
+
+Yes. Apify schedules let you run this Actor daily or weekly to track pricing and availability changes over time.
 
 ### What pricing data is available?
+
 Current price, regular price, promotional price, myLidl member price, upcoming price, and per-unit base price text are all captured when available.
 
 ### Is product availability included?
+
 Yes. The `stock_status_code` field indicates whether the product is in stock, and merchandising placement details are included.
 
----
+### Can I export the data to CSV or Excel?
+
+Yes. Apify datasets can be downloaded in CSV, Excel, JSON, XML, and other supported formats.
+
+### Is this Actor suitable for non-technical users?
+
+Yes. The Actor can be run from Apify Console with form-based inputs, and the output can be downloaded without writing code.
+
+### Is it legal to scrape Lidl?
+
+Scraping public web data can be legal, but you are responsible for complying with applicable laws, website terms, and privacy rules.
+
+## Related Actors
+
+- [Zepto Product Scraper](https://apify.com/shahidirfan/zepto-product-scraper) - Collect product data from Zepto's quick commerce platform.
+- [Apify Store Scraper](https://apify.com/shahidirfan/apify-store-scraper) - Extract data from the Apify Store marketplace.
 
 ## Support
 
-For issues or feature requests, contact support through the Apify Console.
-
-### Resources
-
-- [Apify Documentation](https://docs.apify.com/)
-- [Apify API Reference](https://docs.apify.com/api/v2)
-- [Scheduling Runs](https://docs.apify.com/platform/schedules)
-
----
+For issues, feature requests, or custom Actor work, use the Issues tab on the Actor page or contact the developer through Apify.
 
 ## Legal Notice
 
-This actor is designed for legitimate data collection purposes. Users are responsible for ensuring compliance with Lidl's terms of service and applicable laws. Use collected data responsibly and respect the website's rate limits.
+This Actor is designed for legitimate data collection from publicly available sources. Users are responsible for using the data responsibly and complying with applicable laws and Lidl's terms of service.
