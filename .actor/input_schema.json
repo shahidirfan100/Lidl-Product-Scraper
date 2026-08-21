@@ -9,7 +9,7 @@
             "type": "string",
             "description": "Supported examples: Lidl search URL, product list URL, product detail URL, or supported mobile API URL.",
             "editor": "textfield",
-            "prefill": "https://www.lidl.com/search/products/milk"
+            "prefill": "https://www.lidl.com/q/search?q=milk"
         },
         "keyword": {
             "title": "Keyword",

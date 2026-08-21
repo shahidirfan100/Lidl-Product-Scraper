@@ -1,5 +1,5 @@
 {
-    "url": "https://www.lidl.com/search/products/milk",
+    "url": "https://www.lidl.com/q/search?q=milk",
     "keyword": "milk",
     "results_wanted": 20,
     "max_pages": 3

@@ -1,112 +1,54 @@
 # Lidl Product Scraper API Discovery
 
-## Existing actor audit
-- Existing actor target: `remote.co`
-- Existing extraction method: HTML parsing with `CheerioCrawler`
-- Existing fields: `title`, `company`, `category`, `location`, `date_posted`, `description_html`, `description_text`, `url`
-- Missing product-oriented fields for Lidl: product IDs, GTINs, images, prices, category IDs, stock status, merchandising aisle/module, package metadata, origin, allergens, ingredients
+## Current request-flow audit
 
-## Discovery process
-- HTML source for `https://www.lidl.com/search/products/milk` did not expose `__NEXT_DATA__`, JSON-LD, or a public inline hydration payload.
-- The front-end bundle at `https://www.lidl.com/static/index-BbX8tatD.js` exposes a mobile API base:
-  - `https://mobileapi.lidl.com`
-- The bundle also references these product endpoints:
-  - `/v1/search/products`
-  - `/v1/products`
-  - `/v1/categories/{id}/products`
-  - `/v1/items/{id}/products`
-  - `/v1/products/{id}`
+- The previous `https://mobileapi.lidl.com/v1/...` endpoints are no longer reliable. Direct requests, including residential-proxied requests, return HTTP 503.
+- The current Lidl US browser flow uses the web origin and the search route `https://www.lidl.com/q/search?q=milk`.
+- The browser search request is:
+  - `GET https://www.lidl.com/q/api/search`
+  - `Accept: application/mindshift.search+json;version=2`
+  - `Accept-Language: en-US,en;q=0.9`
+  - `Origin: https://www.lidl.com`
+  - `Referer: https://www.lidl.com/q/search?q=milk`
+  - Query parameters: `q`, `locale=en_US`, `assortment=US`, `version=2.1.0`, `offset`, `fetchsize`, `idsOnly=false`, and `productsOnly=false`
 
-## Candidate endpoints
+## Current API response
 
-### Candidate 1
-- Endpoint: `https://mobileapi.lidl.com/v1/search/products?q=milk`
-- Method: `GET`
-- Auth: none
-- Pagination: `offset`, `numResults`, `next`
-- Result: accepted
+The endpoint returns JSON with an `items` array and pagination metadata including `numFound`, `offset`, and `fetchsize`.
 
-### Candidate 2
-- Endpoint: `https://mobileapi.lidl.com/v1/products?category=all&sort=productAtoZ`
-- Method: `GET`
-- Auth: none
-- Pagination: `offset`, `numResults`, `next`
-- Result: accepted as secondary list-mode endpoint
+Product data is under `items[].gridbox.data`, including:
 
-### Candidate 3
-- Endpoint: `https://mobileapi.lidl.com/v1/categories/{categoryId}/products`
-- Method: `GET`
-- Auth: none
-- Pagination: `offset`, `numResults`, `next`
-- Result: accepted as category-mode endpoint
+- `productId` / `erpNumber`
+- `itemId`
+- `fullTitle`
+- `keyfacts.description`
+- `canonicalUrl`
+- `imageList` / `imageList_V1`
+- `price.price`
+- `price.currencyCode`
+- `price.basePrice.text`
+- `category`
+- `online`
 
-### Candidate 4
-- Endpoint: `https://mobileapi.lidl.com/v1/items/{itemId}/products`
-- Method: `GET`
-- Auth: none
-- Pagination: single-result or short list
-- Result: accepted as item lookup endpoint
+Some fields from the retired mobile API, such as ingredients and allergens, are not present in the current search response. The actor keeps those output fields optional rather than inventing values.
 
-### Candidate 5
-- Endpoint: `https://mobileapi.lidl.com/v1/products/{productId}`
-- Method: `GET`
-- Auth: none
-- Pagination: none
-- Result: accepted for product-detail URLs
+## Compatible input URLs
 
-## Selected API
-- Endpoint: `https://mobileapi.lidl.com/v1/search/products`
-- Method: `GET`
-- Auth: none
-- Pagination: `offset`, `numResults`, response `next`
-- Fields available:
-  - `id`
-  - `itemId`
-  - `name`
-  - `gtin`
-  - `alternativeGtins`
-  - `description`
-  - `longDescription`
-  - `images`
-  - `categories`
-  - `brands`
-  - `productDimensions`
-  - `productOrigin`
-  - `allergens`
-  - `ingredients`
-  - `priceInformation`
-  - `tags`
-  - `containsAlcohol`
-  - `bogoInfo`
-  - `stockStatusCode`
-  - `merchandizeLayout`
-- Fields added versus old actor:
-  - product IDs
-  - item IDs
-  - GTINs
-  - image URLs
-  - category IDs
-  - package metadata
-  - origin data
-  - price and base-price data
-  - stock status
-  - aisle/module placement
-- Estimated field count: 20+ meaningful fields after cleaning
+- Current search URL: `https://www.lidl.com/q/search?q=milk`
+- Legacy search URL: `https://www.lidl.com/search/products/milk` (translated to the current API flow)
+- Current product URL: `https://www.lidl.com/p/whole-milk/p11675058` (resolved through the current search API)
+- Current product listing URL: `https://www.lidl.com/products?...`
+- Legacy supported API URLs are translated where the keyword or listing can be represented by the current search API.
 
-## API scoring
-- Returns JSON directly: +30
-- Has more than 15 unique fields: +25
-- No auth required: +20
-- Has pagination support: +15
-- Extends prior output significantly: +10
-- Total score: `100`
+## Request and pagination rules
 
-## Rejected weaker sources
-- Page HTML: no stable embedded product payload
-- JSON-LD: not present on the search page
-- Browser automation: unnecessary because direct HTTP requests already return the full product payload
+- Use one bounded HTTP request at a time, matching the browser flow.
+- Use `fetchsize` for the current API; `numResults` belongs to the retired mobile API and is not the current pagination parameter.
+- Continue while `offset + items.length < numFound`, up to the user-provided `results_wanted` and `max_pages` limits.
+- Keep the user-selected `storeId` in output context. The current browser API does not require it as a search query parameter.
 
-## Implementation notes
-- Direct `gotScraping` requests work with standard browser headers.
-- `storeId` is required for stable pricing context; default observed store ID is `US01053`.
-- The actor can remain fully HTTP based.
+## Recovery
+
+- Retry 429, 408, 425, 5xx, timeouts, and temporary network errors with bounded backoff.
+- Treat malformed JSON, empty responses, and malformed products as recoverable skips.
+- Do not retry the retired mobile endpoint as a fallback for the current endpoint.
