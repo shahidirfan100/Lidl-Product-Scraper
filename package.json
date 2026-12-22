@@ -4,17 +4,16 @@
     "description": "Apify actor for scraping Lidl US product data from search pages, listings, and product detail URLs.",
     "type": "module",
     "dependencies": {
-        "apify": "^3.7.2",
-        "crawlee": "^3.16.0",
+        "apify": "^4.0.0",
         "cheerio": "^1.2.0",
-        "impit": "^0.14.2"
+        "impit": "^0.14.10"
     },
     "devDependencies": {
-        "@apify/eslint-config": "^2.0.0",
-        "eslint": "^9.29.0",
-        "eslint-config-prettier": "^10.1.5",
-        "prettier": "^3.5.3",
-        "vitest": "^4.1.0"
+        "@apify/eslint-config": "^2.0.6",
+        "eslint": "^9.39.5",
+        "eslint-config-prettier": "^10.2.0",
+        "prettier": "^3.10.3",
+        "vitest": "^5.1.2"
     },
     "scripts": {
         "start": "node src/main.js",

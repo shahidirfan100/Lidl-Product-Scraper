@@ -1,115 +1,82 @@
 ## What does Lidl Product Scraper do?
 
-Collect comprehensive product data from Lidl US including prices, images, GTINs, stock status, merchandising details, and full product descriptions. Provide a Lidl search URL, product listing, product detail page, or a keyword, and the Actor returns structured product records ready for analysis, monitoring, or database enrichment.
+Lidl Product Scraper collects product records from Lidl US search results, product listings, and product detail pages. Give it a search keyword or a Lidl URL and it returns structured product data with prices, stock status, images, descriptions, and product identifiers for price monitoring, assortment analysis, and catalog enrichment.
 
 ## Why use Lidl Product Scraper?
 
-- **Structured product datasets** - Collect clean product records with pricing, dimensions, ingredients, allergens, identifiers, and images without manual copy-paste.
-- **Automation-ready output** - Export results to JSON, CSV, Excel, XML, or connect them to Google Sheets, Airtable, Make, or Zapier.
-- **Price and stock monitoring** - Track current, regular, promotional, myLidl member, and upcoming prices across repeated runs.
-- **Use-case fit** - Supports price monitoring, assortment analysis, product research, and catalog enrichment workflows.
+Running this Actor removes the manual work of copying product pages into a spreadsheet and keeps repeat runs consistent because each product keeps its Lidl product ID.
 
-## What data can you extract from Lidl US?
+- Prices are split into current, regular, and promotional values, with accepted currency and per-unit price text.
+- Stock status comes from Lidl's store availability badges instead of page text.
+- Search keywords, search URLs, product listing URLs, product detail URLs, and legacy Lidl API URLs all resolve through the same product flow.
+- Product records are pushed page by page, so a failure on a later page keeps the products already collected.
+- `results_wanted` and `max_pages` cap the run without changing the search results returned by Lidl.
+- Stable `product_id` and `item_id` values make it possible to compare prices across scheduled runs.
 
-| Field | Description |
-|-------|-------------|
-| `name` | Product name |
-| `current_price` | Current selling price |
-| `regular_price` | Regular price |
-| `promotion_price` | Promotional price |
-| `myLidl_price` | myLidl member price |
-| `upcoming_price` | Upcoming price |
-| `currency` | Currency code |
-| `gtin` | Primary GTIN |
-| `stock_status_code` | Stock status (INSTOCK, etc.) |
-| `product_url` | Lidl product detail page |
-| `primary_image_url` | Main product image |
-| `description` | Short package description |
-| `allergens` | Listed allergens |
-| `ingredients` | Listed ingredients |
-| `origin_country` | Country of origin |
-| `brand_names` | Brand names |
-| `merchandising_module` | In-store module description |
+## How do you run Lidl Product Scraper?
 
-## How to use Lidl Product Scraper
+1. Open the Actor on Apify Store or in Apify Console.
+2. Enter a search keyword or a Lidl URL, and optionally adjust `results_wanted` and `max_pages`.
+3. Start the run.
+4. Open the dataset to review the products and download them in your preferred format.
 
-1. Open the Actor on Apify Store.
-2. Provide a Lidl URL or a search keyword.
-3. Set the result limit and optional page cap.
-4. Run the Actor.
-5. Download the dataset or connect it to your workflow.
+Smallest valid input:
 
-## Input Parameters
+```json
+{
+    "keyword": "milk",
+    "results_wanted": 10
+}
+```
 
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `url` | String | No | `https://www.lidl.com/search/products/milk` | Lidl search URL, product list URL, product detail URL, or supported mobile API URL |
-| `keyword` | String | No | `milk` | Search term used when `url` is not provided |
-| `results_wanted` | Integer | No | `20` | Maximum number of products to collect |
-| `max_pages` | Integer | No | `5` | Safety cap for paginated requests |
+## What data does it return?
 
-At least one of `url` or `keyword` must be supplied. When both are provided, `url` takes priority.
+Each dataset item is one Lidl product. Fields without a value are omitted from the record.
 
-## Output Data
+| Field                   | Type    | Description                                         |
+| ----------------------- | ------- | --------------------------------------------------- |
+| `rank`                  | Integer | Position in the collected output                    |
+| `source_type`           | String  | Input mode used for this record                     |
+| `source_url`            | String  | Lidl search page or product page used as the source |
+| `source_keyword`        | String  | Search keyword when applicable                      |
+| `source_total_results`  | Integer | Total results reported by Lidl for the source       |
+| `store_id`              | String  | Store identifier saved in output context            |
+| `product_id`            | Number  | Lidl product identifier                             |
+| `item_id`               | Number  | Lidl item identifier                                |
+| `product_url`           | String  | Lidl product detail page                            |
+| `name`                  | String  | Product name                                        |
+| `description`           | String  | Plain text product description                      |
+| `long_description_html` | String  | Product description HTML from Lidl                  |
+| `long_description_text` | String  | Plain text version of the product description       |
+| `primary_image_url`     | String  | Main product image                                  |
+| `image_urls`            | Array   | Product image URLs                                  |
+| `category_ids`          | Array   | Lidl category names                                 |
+| `brand_names`           | Array   | Product brand names                                 |
+| `quantity`              | String  | Package size text, such as `64 fl.oz.`              |
+| `current_price`         | Number  | Current selling price                               |
+| `regular_price`         | Number  | Regular price when the product is discounted        |
+| `promotion_price`       | Number  | Promotional price when the product is discounted    |
+| `currency`              | String  | Currency code, such as `USD`                        |
+| `base_price_text`       | String  | Per-unit price text, such as `$ 0.04 per fl.oz.`    |
+| `stock_status_code`     | String  | Stock status, such as `IN_STORE` or `ONLINE`        |
 
-Each dataset item may contain these fields. Fields without actual values are omitted from your output.
+## What inputs does it accept?
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `rank` | Integer | Position in the collected output |
-| `source_type` | String | Input mode used for this record |
-| `source_url` | String | Lidl page or API source |
-| `source_keyword` | String | Search keyword when applicable |
-| `source_total_results` | Integer | Total results from the source |
-| `store_id` | String | Store identifier for pricing context |
-| `product_id` | String | Lidl product identifier |
-| `item_id` | String | Lidl item identifier |
-| `product_url` | String | Lidl product detail page |
-| `name` | String | Product name |
-| `gtin` | String | Primary GTIN |
-| `alternative_gtins` | Array | Additional GTIN values |
-| `description` | String | Short package description |
-| `long_description_html` | String | Rich product description |
-| `long_description_text` | String | Plain text description |
-| `primary_image_url` | String | Main product image |
-| `image_urls` | Array | All product images |
-| `image_ids` | Array | Image asset identifiers |
-| `category_ids` | Array | Category identifiers |
-| `brand_names` | Array | Brand names |
-| `quantity` | Number | Package quantity |
-| `package_type` | String | Package type code |
-| `weight` | Number | Product weight |
-| `height` | Number | Product height |
-| `length` | Number | Product length |
-| `volume` | Number | Product volume |
-| `origin_country` | String | Country of origin |
-| `origin_region` | String | Region of origin |
-| `allergens` | Array | Listed allergens |
-| `ingredients` | Array | Listed ingredients |
-| `current_price` | Number | Current selling price |
-| `regular_price` | Number | Regular price |
-| `promotion_price` | Number | Promotional price |
-| `mylidl_price` | Number | myLidl member price |
-| `upcoming_price` | Number | Upcoming price |
-| `currency` | String | Currency code |
-| `base_price_text` | String | Per-unit price text |
-| `base_quantity_value` | Number | Base quantity for pricing |
-| `base_quantity_unit` | String | Base quantity unit |
-| `current_price_type` | String | Price type (REGULAR, PROMOTION) |
-| `current_price_start_date` | String | Price effective start date |
-| `current_price_end_date` | String | Price effective end date |
-| `stock_status_code` | String | Stock status (INSTOCK, etc.) |
-| `merchandising_module` | String | In-store module description |
-| `aisle` | Number | Aisle placement |
-| `tags` | Array | Product tags |
-| `contains_alcohol` | Boolean | Alcohol content flag |
-| `bogo_info` | Object | Buy-one-get-one details |
+| Parameter        | Type    | Required | Default   | Description                                                                           |
+| ---------------- | ------- | -------- | --------- | ------------------------------------------------------------------------------------- |
+| `url`            | String  | No       | None      | Lidl search URL, product listing URL, product detail URL, or supported legacy API URL |
+| `keyword`        | String  | No       | `milk`    | Search term used when `url` is not provided                                           |
+| `results_wanted` | Integer | No       | `20`      | Maximum number of products to collect                                                 |
+| `max_pages`      | Integer | No       | `5`       | Safety cap for paginated requests                                                     |
+| `storeId`        | String  | No       | `US01053` | Store identifier recorded in output                                                   |
 
-## Usage Examples
+When both `url` and `keyword` are present, `url` takes priority. The Actor queries the US Lidl assortment (`en_US`). `storeId` is saved with each record as context and does not change the Lidl market queried.
 
-### Search by Keyword
+## Example runs
 
-Collect products matching a search term:
+### Search by keyword
+
+Collect products for a search term:
 
 ```json
 {
@@ -119,9 +86,9 @@ Collect products matching a search term:
 }
 ```
 
-### Start from a Lidl Search URL
+### Start from a Lidl search URL
 
-Use a specific search results page:
+Use a search results page:
 
 ```json
 {
@@ -131,130 +98,109 @@ Use a specific search results page:
 }
 ```
 
-### Collect a Product Listing
+### Collect a product listing
 
-Get all products from a category listing:
+Start from a listing page:
 
 ```json
 {
-    "url": "https://www.lidl.com/products?category=all&sort=productAtoZ",
+    "url": "https://www.lidl.com/products",
     "results_wanted": 50,
     "max_pages": 2
 }
 ```
 
-### Single Product Detail
+### Single product detail
 
-Get full data for one product:
+Get one product by its Lidl product page:
 
 ```json
 {
-    "url": "https://www.lidl.com/products/1257738"
+    "url": "https://www.lidl.com/p/milbona-milbona-whole-milk/p11675058"
 }
 ```
 
-## Sample Output
+`https://www.lidl.com/products/<id>` and legacy `https://mobileapi.lidl.com/v1/...` URLs are also resolved when the product or search exists. Product IDs that Lidl no longer serves fail the run with a clear message instead of saving an empty or incomplete record.
+
+## Sample output
+
+Real record from a keyword search for `milk`:
 
 ```json
 {
-    "rank": 1,
-    "source_type": "searchUrl",
-    "source_url": "https://www.lidl.com/search/products/milk",
+    "rank": 14,
+    "source_type": "keyword",
+    "source_url": "https://www.lidl.com/q/search?q=milk",
     "source_keyword": "milk",
+    "source_total_results": 166,
     "store_id": "US01053",
-    "product_id": "1257738",
-    "product_url": "https://www.lidl.com/products/1257738",
-    "name": "fairlife fat free ultra-filtered milk",
-    "gtin": "0856312002757",
-    "description": "52 fl. oz.",
-    "current_price": 5.32,
-    "regular_price": 5.32,
+    "product_id": 11239273,
+    "item_id": 11239273,
+    "product_url": "https://www.lidl.com/p/milbona-milbona-lactose-free-whole-milk/p11239273",
+    "name": "MILBONA Milbona lactose free whole milk",
+    "description": "• ultra pasteurized homogenized\n• vitamin D added\n• Grade A\n• from cows not treated with rBST*\n• refrigerated\n• 64 fl. oz.",
+    "long_description_html": "<ul><li>ultra pasteurized homogenized</li><li>vitamin D added</li><li>Grade A</li><li>from cows not treated with rBST*</li><li>refrigerated</li><li>64 fl. oz.</li></ul>",
+    "long_description_text": "• ultra pasteurized homogenized\n• vitamin D added\n• Grade A\n• from cows not treated with rBST*\n• refrigerated\n• 64 fl. oz.",
+    "primary_image_url": "https://www.lidl.com/assets/gcpca1129c432704c1588703204c23f15c1.png",
+    "image_urls": ["https://www.lidl.com/assets/gcpca1129c432704c1588703204c23f15c1.png"],
+    "category_ids": ["Food"],
+    "brand_names": ["MILBONA"],
+    "quantity": "64 fl.oz.",
+    "current_price": 2.45,
+    "regular_price": 2.59,
+    "promotion_price": 2.45,
     "currency": "USD",
-    "base_price_text": "10.2 cents per fl.oz.",
-    "stock_status_code": "INSTOCK",
-    "merchandising_module": "Chiller",
-    "aisle": 1,
-    "primary_image_url": "https://production-endpoint.azureedge.net/images/74P32D1G6LFJAC1GF0QJ0C0/93d23a72-a4aa-4cd7-854d-dde284a7574e/921405_500x500_500x500.tif.jpg",
-    "contains_alcohol": false
+    "base_price_text": "$ 0.04 per fl.oz.",
+    "stock_status_code": "IN_STORE"
 }
 ```
 
-## Tips for Best Results
+## What affects the results?
 
-- Start with a smaller result limit on your first run to verify the output matches your needs. Increase limits after confirming field coverage.
-- Use search URLs for keyword-focused extractions, product listing URLs for broad category coverage, and product detail URLs for individual product lookups.
-- Set `max_pages` as a safety limit to prevent overly long runs. Adjust both `results_wanted` and `max_pages` to balance runtime against data volume.
-- Some fields may be empty when the source page does not publish that information. Check multiple results before assuming the Actor failed.
+- Lidl's search response does not publish ingredients, allergens, GTINs, or detailed label attributes for every product, so those fields are not part of the current output.
+- `regular_price` and `promotion_price` appear only when Lidl returns an old price alongside the current price.
+- `stock_status_code` reflects the availability badge Lidl returns, such as `IN_STORE` or `IN_STORE_FROM_DATE_PAST`.
+- `results_wanted` limits saved products, and `max_pages` limits paginated requests. A search with no matches finishes with an empty dataset and a log message rather than an error.
+- Listing URLs are accepted, but Lidl category and sort query filters are ignored and noted in the run log.
+- Repeated runs over the same keyword can return a different order or a different result set as Lidl's assortment changes.
 
-## Integrations
+## How do you export or connect the data?
 
-- **Google Sheets** - Build trackable pricing and product spreadsheets.
-- **Airtable** - Create searchable product databases.
-- **Make** - Design automated monitoring workflows.
-- **Zapier** - Route product updates into your business tools.
-- **Webhooks** - Forward datasets into custom pipelines.
-- **API** - Access datasets programmatically from your own systems.
+Download the dataset as JSON, CSV, Excel, or XML from Apify. Connect runs to Google Sheets, Airtable, Make, Zapier, Webhooks, or the Apify API.
 
-### Export Formats
-
-- **JSON** - For APIs, scripts, and programmatic use.
-- **CSV** - For spreadsheet-based analysis.
-- **Excel** - For business reporting and charting.
-- **XML** - For external system integrations.
-
-## Frequently Asked Questions
+## Frequently asked questions
 
 ### Can I search by keyword instead of URL?
 
-Yes. Provide the `keyword` field with any search term, and the Actor collects results from Lidl search.
+Yes. Supply `keyword` without `url`. If `url` is also present, the URL is used.
 
 ### Which Lidl page types are supported?
 
-Search pages, product listing pages with categories, product detail pages, and the equivalent mobile API URLs all work with this Actor.
-
-### What happens when both url and keyword are set?
-
-The `url` field takes priority. This lets you use a specific page while still having the keyword available for reference.
+Search pages, product listing pages, product detail pages, and legacy Lidl API URLs that map to a search or product are supported.
 
 ### How many products can I collect?
 
-There is no hard limit. Use `results_wanted` to cap the total, and `max_pages` to limit how many paginated requests the Actor makes.
+There is no fixed total beyond `results_wanted`. `max_pages` caps how many paginated requests the run makes.
 
-### Are empty or null fields included in the output?
+### Are empty fields included?
 
-No. Fields without real values are omitted before storage so your exports stay clean and focused.
+No. Missing or empty values are removed before each record is saved.
 
 ### Does this work with Lidl stores outside the US?
 
-The Actor defaults to the US store context. Different store IDs may produce results for other Lidl markets, but US is the primary target.
-
-### How fast does the Actor complete?
-
-With default settings (20 results), it typically finishes in seconds. Larger collections scale predictably with the number of pages needed.
-
-### Can I schedule regular runs?
-
-Yes. Apify schedules let you run this Actor daily or weekly to track pricing and availability changes over time.
-
-### What pricing data is available?
-
-Current price, regular price, promotional price, myLidl member price, upcoming price, and per-unit base price text are all captured when available.
+The Actor queries the US Lidl site with the `en_US` locale and US assortment.
 
 ### Is product availability included?
 
-Yes. The `stock_status_code` field indicates whether the product is in stock, and merchandising placement details are included.
+Yes. `stock_status_code` records the availability badge Lidl returns for the product.
 
-### Can I export the data to CSV or Excel?
+### Can I run this on a schedule?
 
-Yes. Apify datasets can be downloaded in CSV, Excel, JSON, XML, and other supported formats.
+Yes. Apify schedules let you run the Actor daily or weekly to track price and stock changes over time.
 
 ### Is this Actor suitable for non-technical users?
 
-Yes. The Actor can be run from Apify Console with form-based inputs, and the output can be downloaded without writing code.
-
-### Is it legal to scrape Lidl?
-
-Scraping public web data can be legal, but you are responsible for complying with applicable laws, website terms, and privacy rules.
+Yes. It can be run from Apify Console with form inputs, and the dataset can be downloaded without writing code.
 
 ## Related Actors
 
@@ -265,6 +211,8 @@ Scraping public web data can be legal, but you are responsible for complying wit
 
 For issues, feature requests, or custom Actor work, use the Issues tab on the Actor page or contact the developer through Apify.
 
-## Legal Notice
+For local development, create `storage/key_value_stores/default/INPUT.json` with a JSON input such as `{"keyword":"milk","results_wanted":20}` before running `npm start`.
+
+## Legal notice
 
 This Actor is designed for legitimate data collection from publicly available sources. Users are responsible for using the data responsibly and complying with applicable laws and Lidl's terms of service.

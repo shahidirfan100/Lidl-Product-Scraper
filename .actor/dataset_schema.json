@@ -14,12 +14,9 @@
                     "promotion_price",
                     "currency",
                     "primary_image_url",
-                    "gtin",
                     "item_id",
                     "product_id",
                     "stock_status_code",
-                    "merchandising_module",
-                    "aisle",
                     "store_id"
                 ]
             },
@@ -62,10 +59,6 @@
                         "label": "Image",
                         "format": "image"
                     },
-                    "gtin": {
-                        "label": "GTIN",
-                        "format": "text"
-                    },
                     "item_id": {
                         "label": "Item ID",
                         "format": "text"
@@ -77,14 +70,6 @@
                     "stock_status_code": {
                         "label": "Stock",
                         "format": "text"
-                    },
-                    "merchandising_module": {
-                        "label": "Module",
-                        "format": "text"
-                    },
-                    "aisle": {
-                        "label": "Aisle",
-                        "format": "number"
                     },
                     "store_id": {
                         "label": "Store ID",

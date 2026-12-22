@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-import { Actor, log } from 'apify';
+import { Actor, Dataset, log } from 'apify';
 import { load as cheerioLoad } from 'cheerio';
-import { Dataset } from 'crawlee';
 import { Impit } from 'impit';
 
 const LIDL_WEB_ORIGIN = 'https://www.lidl.com';
@@ -20,156 +19,184 @@ const MAX_REQUEST_ATTEMPTS = 3;
 const REQUEST_TIMEOUT_MS = 30000;
 const MAX_BACKOFF_MS = 15000;
 
-await Actor.init();
+class RequestFailureError extends Error {}
 
-const input = await getRuntimeInput();
-const {
-    url,
-    keyword,
-    results_wanted: resultsWantedRaw = DEFAULT_RESULTS_WANTED,
-    max_pages: maxPagesRaw = DEFAULT_MAX_PAGES,
-    storeId: inputStoreId,
-} = input;
+async function runActor() {
+    await Actor.init();
 
-const normalizedUrl = normalizeOptionalString(url);
-const normalizedKeyword = normalizeOptionalString(keyword);
-const resultsWanted = normalizePositiveInteger(resultsWantedRaw, DEFAULT_RESULTS_WANTED);
-const maxPages = normalizePositiveInteger(maxPagesRaw, DEFAULT_MAX_PAGES);
-const storeId = normalizeOptionalString(inputStoreId) || DEFAULT_STORE_ID;
+    const input = (await Actor.getInput()) || {};
+    const {
+        url,
+        keyword,
+        results_wanted: resultsWantedRaw = DEFAULT_RESULTS_WANTED,
+        max_pages: maxPagesRaw = DEFAULT_MAX_PAGES,
+        storeId: inputStoreId,
+    } = input;
 
-if (!normalizedUrl && !normalizedKeyword) {
-    throw new Error('Provide either "url" or "keyword".');
-}
+    const normalizedUrl = normalizeOptionalString(url);
+    const normalizedKeyword = normalizeOptionalString(keyword);
+    const resultsWanted = normalizePositiveInteger(resultsWantedRaw, DEFAULT_RESULTS_WANTED);
+    const maxPages = normalizePositiveInteger(maxPagesRaw, DEFAULT_MAX_PAGES);
+    const storeId = normalizeOptionalString(inputStoreId) || DEFAULT_STORE_ID;
 
-const client = new Impit({
-    browser: 'chrome',
-    ignoreTlsErrors: true,
-});
+    if (!normalizedUrl && !normalizedKeyword) {
+        throw new Error('Provide either "url" or "keyword".');
+    }
 
-const source = resolveSource({ url: normalizedUrl, keyword: normalizedKeyword, storeId });
-log.info(`Resolved source mode: ${source.mode}`);
+    const client = new Impit({
+        browser: 'chrome',
+    });
 
-let savedCount = 0;
-let pageCount = 0;
-let nextPath = source.initialPath;
-let currentOffset = source.initialOffset;
-let detailRecord;
+    const source = resolveSource({ url: normalizedUrl, keyword: normalizedKeyword });
+    log.info(`Resolved source mode: ${source.mode}`);
 
-while (savedCount < resultsWanted && pageCount < maxPages && (nextPath || source.mode === 'detail')) {
-    if (source.mode === 'detail') {
-        try {
-            detailRecord = await fetchJson(buildApiUrl(nextPath), source);
-            const detailResults = getResponseResults(detailRecord);
-            const detailProduct = Array.isArray(detailResults)
-                ? detailResults.find((product) => getProductIdentifier(product) === String(source.productId))
-                : undefined;
-            const cleanedItem = mapProduct(normalizeSearchProduct(detailProduct || detailRecord), {
+    let savedCount = 0;
+    let pageCount = 0;
+    let nextPath = source.initialPath;
+    let currentOffset = source.initialOffset;
+
+    while (savedCount < resultsWanted && pageCount < maxPages && (nextPath || source.mode === 'detail')) {
+        if (source.mode === 'detail') {
+            let detailProduct;
+            try {
+                let detailRecord = await fetchJson(buildApiUrl(nextPath), source, client);
+                detailProduct = findDetailProduct(detailRecord, source.productId);
+                if (!detailProduct) {
+                    const slug = extractDetailSlug(getRedirectPath(detailRecord));
+                    if (slug) {
+                        const slugPath = buildSearchApiPath({ query: slug, pageSize: MAX_PAGE_SIZE });
+                        detailRecord = await fetchJson(buildApiUrl(slugPath), source, client);
+                        detailProduct = findDetailProduct(detailRecord, source.productId);
+                    }
+                }
+            } catch (error) {
+                throw new Error(`Detail request failed: ${getErrorMessage(error)}`);
+            }
+
+            if (!detailProduct) {
+                throw new Error(`Product ${source.productId} was not found in the Lidl search response.`);
+            }
+
+            const cleanedItem = mapProduct(normalizeSearchProduct(detailProduct), {
                 rank: 1,
                 source,
                 storeId,
                 totalResults: 1,
             });
 
-            if (cleanedItem) {
-                savedCount = await pushDatasetBatch([cleanedItem], 'detail');
-                pageCount = 1;
-            } else {
-                log.warning('Skipping detail response because it did not contain a usable product.');
+            if (!cleanedItem) {
+                throw new Error(`Product ${source.productId} did not contain a usable product.`);
             }
-        } catch (error) {
-            log.warning(`Skipping detail request: ${getErrorMessage(error)}`);
+
+            savedCount = await pushDatasetBatch([cleanedItem], 'detail');
+            pageCount = 1;
+            break;
         }
-        break;
-    }
 
-    pageCount++;
-    const pageSize = Math.min(MAX_PAGE_SIZE, resultsWanted - savedCount);
-    let apiUrl;
-    try {
-        apiUrl = buildPageUrl({
-            pathOrUrl: nextPath,
-            source,
-            pageSize,
-            offset: currentOffset,
-            storeId,
-        });
-    } catch (error) {
-        log.warning(`Stopping pagination because the next API URL was invalid: ${getErrorMessage(error)}`);
-        break;
-    }
-
-    log.info(`Fetching page ${pageCount}`);
-    const response = await fetchJson(apiUrl, source);
-    const rawResults = getResponseResults(response);
-
-    if (!rawResults) {
-        log.warning('Skipping malformed API response; no product results array was found.');
-        break;
-    }
-
-    if (!rawResults.length) {
-        log.info('No results returned; stopping.');
-        break;
-    }
-
-    const pageResults = rawResults.slice(0, resultsWanted - savedCount);
-    const baseRank = savedCount;
-    const mappedResults = [];
-    for (const [index, product] of pageResults.entries()) {
+        pageCount++;
+        const pageSize = Math.min(MAX_PAGE_SIZE, resultsWanted - savedCount);
+        let apiUrl;
         try {
-            const mappedProduct = mapProduct(normalizeSearchProduct(product), {
-                rank: baseRank + index + 1,
+            apiUrl = buildPageUrl({
+                pathOrUrl: nextPath,
                 source,
+                pageSize,
+                offset: currentOffset,
                 storeId,
-                totalResults: getResponseField(response, 'numFound') ?? getResponseField(response, 'totalResults'),
             });
-
-            if (mappedProduct) {
-                mappedResults.push(mappedProduct);
-            } else {
-                log.warning(`Skipping malformed product at position ${index + 1} on page ${pageCount}.`);
-            }
         } catch (error) {
-            log.warning(`Skipping product at position ${index + 1} on page ${pageCount}: ${getErrorMessage(error)}`);
+            if (savedCount === 0) throw error;
+            log.warning(`Stopping pagination because the next API URL was invalid: ${getErrorMessage(error)}`);
+            break;
         }
-    }
 
-    if (mappedResults.length) {
-        const batchSavedCount = await pushDatasetBatch(mappedResults, `page ${pageCount}`);
-        savedCount += batchSavedCount;
-    }
+        log.info(`Fetching page ${pageCount}`);
+        let response;
+        try {
+            response = await fetchJson(apiUrl, source, client);
+        } catch (error) {
+            if (savedCount === 0) throw error;
+            log.warning(`Stopping pagination after request failed: ${getErrorMessage(error)}`);
+            break;
+        }
 
-    const nextUrl = getResponseField(response, 'next');
-    if (pageResults.length < rawResults.length) {
+        const rawResults = getResponseResults(response);
+
+        if (!rawResults) {
+            const message = 'API response did not contain a product results array.';
+            if (savedCount === 0) throw new Error(message);
+            log.warning(`Stopping pagination: ${message}`);
+            break;
+        }
+
+        if (!rawResults.length) {
+            log.info('No results returned; stopping.');
+            break;
+        }
+
+        const pageResults = rawResults.slice(0, resultsWanted - savedCount);
+        const baseRank = savedCount;
+        const mappedResults = [];
+        for (const [index, product] of pageResults.entries()) {
+            try {
+                const mappedProduct = mapProduct(normalizeSearchProduct(product), {
+                    rank: baseRank + index + 1,
+                    source,
+                    storeId,
+                    totalResults: getResponseField(response, 'numFound') ?? getResponseField(response, 'totalResults'),
+                });
+
+                if (mappedProduct) {
+                    mappedResults.push(mappedProduct);
+                } else {
+                    log.warning(`Skipping malformed product at position ${index + 1} on page ${pageCount}.`);
+                }
+            } catch (error) {
+                log.warning(
+                    `Skipping product at position ${index + 1} on page ${pageCount}: ${getErrorMessage(error)}`,
+                );
+            }
+        }
+
+        if (mappedResults.length) {
+            const batchSavedCount = await pushDatasetBatch(mappedResults, `page ${pageCount}`);
+            savedCount += batchSavedCount;
+        } else if (savedCount === 0) {
+            throw new Error(`All ${pageResults.length} product(s) on page ${pageCount} were malformed.`);
+        }
+
+        const nextUrl = getResponseField(response, 'next');
+        if (pageResults.length < rawResults.length) {
+            break;
+        }
+
+        if (typeof nextUrl === 'string' && nextUrl.trim()) {
+            nextPath = nextUrl.trim();
+            currentOffset = extractOffset(nextPath, currentOffset + pageResults.length);
+            continue;
+        }
+
+        const totalResults = normalizePositiveInteger(
+            getResponseField(response, 'numFound') ?? getResponseField(response, 'totalResults'),
+            0,
+        );
+        const nextOffset = currentOffset + pageResults.length;
+        if (totalResults > nextOffset && pageResults.length > 0) {
+            nextPath = apiUrl;
+            currentOffset = nextOffset;
+            continue;
+        }
+
         break;
     }
 
-    if (typeof nextUrl === 'string' && nextUrl.trim()) {
-        nextPath = nextUrl.trim();
-        currentOffset = extractOffset(nextPath, currentOffset + pageResults.length);
-        continue;
+    if (!savedCount) {
+        log.warning('The actor finished without saving any products.');
     }
 
-    const totalResults = normalizePositiveInteger(
-        getResponseField(response, 'numFound') ?? getResponseField(response, 'totalResults'),
-        0,
-    );
-    const nextOffset = currentOffset + pageResults.length;
-    if (totalResults > nextOffset && pageResults.length > 0) {
-        nextPath = apiUrl;
-        currentOffset = nextOffset;
-        continue;
-    }
-
-    break;
+    log.info(`Finished. Saved ${savedCount} product(s) across ${pageCount} page(s).`);
+    await Actor.exit();
 }
-
-if (!savedCount) {
-    log.warning('The actor finished without saving any products.');
-}
-
-log.info(`Finished. Saved ${savedCount} product(s) across ${pageCount} page(s).`);
-await Actor.exit();
 
 async function pushDatasetBatch(items, batchLabel) {
     if (!Array.isArray(items) || !items.length) return 0;
@@ -179,7 +206,7 @@ async function pushDatasetBatch(items, batchLabel) {
     return items.length;
 }
 
-function resolveSource({ url: inputUrl, keyword: inputKeyword, storeId: resolvedStoreId }) {
+function resolveSource({ url: inputUrl, keyword: inputKeyword }) {
     const normalizedInputUrl = normalizeLidlUrl(inputUrl);
     const normalizedInputKeyword = normalizeOptionalString(inputKeyword);
 
@@ -202,37 +229,18 @@ function resolveSource({ url: inputUrl, keyword: inputKeyword, storeId: resolved
     let parsedUrl;
     try {
         parsedUrl = new URL(normalizedInputUrl);
-    } catch (error) {
-        if (normalizedInputKeyword) {
-            log.warning(`Invalid Lidl URL; falling back to keyword search: ${getErrorMessage(error)}`);
-            return resolveSource({ keyword: normalizedInputKeyword, storeId: resolvedStoreId });
-        }
-
+    } catch {
         throw new Error('Invalid Lidl URL.');
     }
 
     const hostname = parsedUrl.hostname.toLowerCase();
 
     if (hostname !== 'lidl.com' && !hostname.endsWith('.lidl.com')) {
-        if (normalizedInputKeyword) {
-            log.warning(`Unsupported URL host ${parsedUrl.hostname}; falling back to keyword search.`);
-            return resolveSource({ keyword: normalizedInputKeyword, storeId: resolvedStoreId });
-        }
-
         throw new Error(`Unsupported URL host: ${parsedUrl.hostname}`);
     }
 
     if (hostname === 'mobileapi.lidl.com') {
-        try {
-            return resolveApiSourceFromUrl(parsedUrl);
-        } catch (error) {
-            if (normalizedInputKeyword) {
-                log.warning(`Unsupported API URL; falling back to keyword search: ${getErrorMessage(error)}`);
-                return resolveSource({ keyword: normalizedInputKeyword, storeId: resolvedStoreId });
-            }
-
-            throw error;
-        }
+        return resolveApiSourceFromUrl(parsedUrl);
     }
 
     const pathname = parsedUrl.pathname.replace(/\/+$/, '') || '/';
@@ -262,7 +270,6 @@ function resolveSource({ url: inputUrl, keyword: inputKeyword, storeId: resolved
     if (firstSegment === 'q' && secondSegment === 'search') {
         const query = getSearchParam(parsedUrl.searchParams, 'q');
         if (!query) {
-            if (normalizedInputKeyword) return resolveSource({ keyword: normalizedInputKeyword, storeId: resolvedStoreId });
             throw new Error('Lidl search URL is missing the "q" parameter.');
         }
 
@@ -295,34 +302,60 @@ function resolveSource({ url: inputUrl, keyword: inputKeyword, storeId: resolved
             label: 'productUrl',
             productId,
             webUrl: parsedUrl.href,
-            initialPath: `/v1/products/${encodeURIComponent(productId)}?storeId=${encodeURIComponent(resolvedStoreId)}`,
+            initialPath: buildSearchApiPath({ query: productId, pageSize: MAX_PAGE_SIZE }),
             initialOffset: 0,
         };
     }
 
     if (firstSegment === 'products') {
-        const params = new URLSearchParams(parsedUrl.searchParams);
-        if (!hasSearchParam(params, 'category')) setSearchParam(params, 'category', 'all');
-        if (!hasSearchParam(params, 'storeId')) setSearchParam(params, 'storeId', resolvedStoreId);
+        const { searchParams } = parsedUrl;
+        const ignoredFilters = [...new Set([...searchParams.keys()].map((name) => name.toLowerCase()))].filter(
+            (name) => !['offset', 'fetchsize', 'numresults', 'storeid'].includes(name),
+        );
+        if (ignoredFilters.length) {
+            log.warning(`Listing URL filters are ignored: ${ignoredFilters.join(', ')}`);
+        }
 
+        const offset = extractOffset(searchParams, 0);
         return {
             mode: 'products',
             label: 'productsUrl',
             webUrl: parsedUrl.href,
             initialPath: buildSearchApiPath({
-                offset: extractOffset(params, 0),
-                pageSize: getSearchParam(params, 'fetchsize') || getSearchParam(params, 'numResults'),
+                offset,
+                pageSize: getSearchParam(searchParams, 'fetchsize') || getSearchParam(searchParams, 'numResults'),
             }),
-            initialOffset: extractOffset(params, 0),
+            initialOffset: offset,
         };
     }
 
-    if (normalizedInputKeyword) {
-        log.warning(`Unsupported Lidl URL path ${parsedUrl.pathname}; falling back to keyword search.`);
-        return resolveSource({ keyword: normalizedInputKeyword, storeId: resolvedStoreId });
-    }
-
     throw new Error(`Unsupported Lidl URL path: ${parsedUrl.pathname}`);
+}
+
+function findDetailProduct(response, productId) {
+    const results = getResponseResults(response);
+    if (!Array.isArray(results)) return undefined;
+    return results.find((product) => getProductIdentifier(product) === String(productId));
+}
+
+function getRedirectPath(response) {
+    if (!isRecord(response)) return undefined;
+    const redirectUrl = getProperty(response, ['redirectURL', 'redirectUrl']);
+    return typeof redirectUrl === 'string' && redirectUrl.trim() ? redirectUrl.trim() : undefined;
+}
+
+function extractDetailSlug(value) {
+    if (!value) return undefined;
+    try {
+        const parsedUrl = new URL(value, LIDL_WEB_ORIGIN);
+        const segments = parsedUrl.pathname.split('/').filter(Boolean);
+        if (segments[0]?.toLowerCase() === 'p' && segments[1] && /^p\d+$/i.test(segments[2] || '')) {
+            return safeDecodeURIComponent(segments[1]).replace(/-/g, ' ');
+        }
+    } catch {
+        return undefined;
+    }
+    return undefined;
 }
 
 function resolveApiSourceFromUrl(parsedUrl) {
@@ -334,7 +367,8 @@ function resolveApiSourceFromUrl(parsedUrl) {
         const query = getSearchParam(params, 'q');
         const offset = extractOffset(params, 0);
         const pageSize = getSearchParam(params, 'fetchsize') || getSearchParam(params, 'numResults');
-        if (!query && normalizedPathname === '/v1/search/products') throw new Error('API search URL is missing the "q" parameter.');
+        if (!query && normalizedPathname === '/v1/search/products')
+            throw new Error('API search URL is missing the "q" parameter.');
         return {
             mode: 'search',
             label: 'searchApiUrl',
@@ -401,7 +435,7 @@ function resolveApiSourceFromUrl(parsedUrl) {
             initialPath: buildSearchApiPath({
                 query: safeDecodeURIComponent(productMatch[1]),
                 offset: 0,
-                pageSize: 1,
+                pageSize: MAX_PAGE_SIZE,
             }),
             initialOffset: 0,
         };
@@ -441,18 +475,20 @@ function buildPageUrl({ pathOrUrl, source: sourceInfo, pageSize, offset }) {
     } else if (!hasSearchParam(apiUrlObject.searchParams, 'numResults')) {
         setSearchParam(apiUrlObject.searchParams, 'numResults', String(pageSize));
     } else {
-        setSearchParam(apiUrlObject.searchParams, 'numResults', String(Math.min(pageSize, normalizePositiveInteger(
-            getSearchParam(apiUrlObject.searchParams, 'numResults'),
-            pageSize,
-        ))));
+        setSearchParam(
+            apiUrlObject.searchParams,
+            'numResults',
+            String(
+                Math.min(
+                    pageSize,
+                    normalizePositiveInteger(getSearchParam(apiUrlObject.searchParams, 'numResults'), pageSize),
+                ),
+            ),
+        );
     }
 
     if (sourceInfo.mode === 'search' && !hasSearchParam(apiUrlObject.searchParams, 'q') && sourceInfo.query) {
         setSearchParam(apiUrlObject.searchParams, 'q', sourceInfo.query);
-    }
-
-    if (sourceInfo.mode === 'products' && !hasSearchParam(apiUrlObject.searchParams, 'category')) {
-        setSearchParam(apiUrlObject.searchParams, 'category', 'all');
     }
 
     return apiUrlObject.href;
@@ -460,10 +496,7 @@ function buildPageUrl({ pathOrUrl, source: sourceInfo, pageSize, offset }) {
 
 function buildApiUrl(pathOrUrl) {
     const apiUrl = new URL(pathOrUrl, LIDL_API_ORIGIN);
-    const allowedHosts = new Set([
-        new URL(LIDL_API_ORIGIN).hostname,
-        'mobileapi.lidl.com',
-    ]);
+    const allowedHosts = new Set([new URL(LIDL_API_ORIGIN).hostname, 'mobileapi.lidl.com']);
     if (!allowedHosts.has(apiUrl.hostname.toLowerCase())) {
         throw new Error(`Unexpected API host: ${apiUrl.hostname}`);
     }
@@ -471,21 +504,20 @@ function buildApiUrl(pathOrUrl) {
     return apiUrl.href;
 }
 
-async function fetchJson(urlToFetch, sourceInfo) {
+async function fetchJson(urlToFetch, sourceInfo, httpClient) {
     for (let attempt = 1; attempt <= MAX_REQUEST_ATTEMPTS; attempt++) {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
         try {
-            const response = await client.fetch(urlToFetch, {
+            const response = await httpClient.fetch(urlToFetch, {
                 headers: buildApiHeaders(sourceInfo),
                 signal: controller.signal,
             });
 
             if (response.status === 429) {
                 if (attempt === MAX_REQUEST_ATTEMPTS) {
-                    log.warning('Rate limit persisted after bounded retries; skipping request.');
-                    return undefined;
+                    throw new RequestFailureError('HTTP 429 persisted after bounded retries.');
                 }
 
                 const waitMs = getRetryDelay(response, attempt);
@@ -494,10 +526,13 @@ async function fetchJson(urlToFetch, sourceInfo) {
                 continue;
             }
 
-            if (response.status === 408 || response.status === 425 || (response.status >= 500 && response.status <= 599)) {
+            if (
+                response.status === 408 ||
+                response.status === 425 ||
+                (response.status >= 500 && response.status <= 599)
+            ) {
                 if (attempt === MAX_REQUEST_ATTEMPTS) {
-                    log.warning(`HTTP ${response.status} persisted after bounded retries; skipping request.`);
-                    return undefined;
+                    throw new RequestFailureError(`HTTP ${response.status} persisted after bounded retries.`);
                 }
 
                 const waitMs = getRetryDelay(response, attempt);
@@ -507,33 +542,30 @@ async function fetchJson(urlToFetch, sourceInfo) {
             }
 
             if (!response.ok) {
-                log.warning(`Skipping request with non-retryable HTTP ${response.status}.`);
-                return undefined;
+                throw new RequestFailureError(`Non-retryable HTTP ${response.status}.`);
             }
 
             let payload;
             try {
                 payload = await response.json();
             } catch (error) {
-                log.warning(`Skipping malformed JSON response: ${getErrorMessage(error)}`);
-                return undefined;
+                throw new RequestFailureError(`Malformed JSON response: ${getErrorMessage(error)}`);
             }
 
             if (!isRecord(payload) && !Array.isArray(payload)) {
-                log.warning('Skipping API response with an invalid JSON shape.');
-                return undefined;
+                throw new RequestFailureError('API response had an invalid JSON shape.');
             }
 
             return payload;
         } catch (error) {
+            if (error instanceof RequestFailureError) throw error;
+
             if (!isRetryableError(error)) {
-                log.warning(`Skipping request after non-retryable error: ${getErrorMessage(error)}`);
-                return undefined;
+                throw new RequestFailureError(`Non-retryable request error: ${getErrorMessage(error)}`);
             }
 
             if (attempt === MAX_REQUEST_ATTEMPTS) {
-                log.warning(`Request failed after bounded retries: ${getErrorMessage(error)}`);
-                return undefined;
+                throw new RequestFailureError(`Request failed after bounded retries: ${getErrorMessage(error)}`);
             }
 
             const delayMs = getRetryDelay(undefined, attempt);
@@ -544,7 +576,7 @@ async function fetchJson(urlToFetch, sourceInfo) {
         }
     }
 
-    return undefined;
+    throw new RequestFailureError('Request failed without a response.');
 }
 
 function buildApiHeaders(sourceInfo) {
@@ -579,12 +611,15 @@ function normalizeSearchProduct(value) {
         images = imageList.map((image) => ({ url: image }));
     }
     const productId = getProperty(data, ['productId', 'erpNumber']) ?? getProperty(value, ['code', 'id']);
-    const productName = getProperty(data, 'fullTitle')
-        ?? getProperty(keyfacts, ['title', 'fullTitle'])
-        ?? getProperty(value, 'label');
+    const productName =
+        getProperty(data, 'fullTitle') ?? getProperty(keyfacts, ['title', 'fullTitle']) ?? getProperty(value, 'label');
     const currentPriceValue = getProperty(price, 'price');
     const currentPriceCurrency = getProperty(price, 'currencyCode');
     const currentPriceBaseText = getProperty(basePrice, 'text');
+    const regularPriceValue = getProperty(price, 'oldPrice');
+    const stockAvailability = getProperty(data, 'stockAvailability');
+    const stockBadges = getProperty(getProperty(stockAvailability, 'badgeInfo'), 'badges');
+    const stockBadgeType = Array.isArray(stockBadges) ? getProperty(stockBadges[0], 'type') : undefined;
 
     return cleanValue({
         id: productId,
@@ -604,11 +639,31 @@ function normalizeSearchProduct(value) {
                     basePriceText: currentPriceBaseText,
                 },
             },
+            regularPrice:
+                regularPriceValue !== undefined
+                    ? {
+                          currentPrice: {
+                              value: regularPriceValue,
+                              currency: currentPriceCurrency,
+                              basePriceText: currentPriceBaseText,
+                          },
+                      }
+                    : undefined,
+            promotionPrice:
+                regularPriceValue !== undefined
+                    ? {
+                          currentPrice: {
+                              value: currentPriceValue,
+                              currency: currentPriceCurrency,
+                              basePriceText: currentPriceBaseText,
+                          },
+                      }
+                    : undefined,
         },
         productDimensions: {
             quantity: getProperty(getProperty(price, 'packaging'), 'text'),
         },
-        stockStatusCode: getProperty(data, 'online') === true ? 'ONLINE' : undefined,
+        stockStatusCode: stockBadgeType ?? (getProperty(data, 'online') === true ? 'ONLINE' : undefined),
         canonicalUrl: getProperty(data, 'canonicalUrl'),
     });
 }
@@ -616,7 +671,8 @@ function normalizeSearchProduct(value) {
 function getProductIdentifier(value) {
     if (!isRecord(value)) return undefined;
     const data = getProperty(getProperty(value, 'gridbox'), 'data');
-    return String(getProperty(data, ['productId', 'erpNumber']) ?? getProperty(value, ['code', 'id']));
+    const identifier = getProperty(data, ['productId', 'erpNumber']) ?? getProperty(value, ['code', 'id']);
+    return identifier === undefined || identifier === null ? undefined : String(identifier);
 }
 
 function buildProductUrl(canonicalUrl, productId) {
@@ -637,21 +693,14 @@ function mapProduct(product, { rank, source: sourceInfo, storeId: resolvedStoreI
     const currentPriceInfo = getProperty(priceInformation, 'currentPrice');
     const regularPriceInfo = getProperty(priceInformation, 'regularPrice');
     const promotionPriceInfo = getProperty(priceInformation, 'promotionPrice');
-    const upcomingPriceInfo = getProperty(priceInformation, 'upcomingPrice');
-    const myLidlPriceInfo = getProperty(priceInformation, 'myLidlPrice');
     const currentPrice = getProperty(currentPriceInfo, 'currentPrice');
     const regularPrice = getProperty(regularPriceInfo, 'currentPrice');
     const promotionPrice = getProperty(promotionPriceInfo, 'currentPrice');
-    const upcomingPrice = getProperty(upcomingPriceInfo, 'currentPrice');
-    const myLidlPrice = getProperty(myLidlPriceInfo, 'currentPrice');
     const images = getProperty(product, 'images');
     const firstImage = Array.isArray(images) ? getProperty(images[0], 'url') : undefined;
     const productDimensions = getProperty(product, 'productDimensions');
-    const productOrigin = getProperty(product, 'productOrigin');
     const categories = getProperty(product, 'categories');
     const brands = getProperty(product, 'brands');
-    const alternativeGtins = getProperty(product, 'alternativeGtins');
-    const merchandizeLayout = getProperty(product, 'merchandizeLayout');
     const canonicalUrl = getProperty(product, 'canonicalUrl');
 
     return cleanValue({
@@ -665,54 +714,30 @@ function mapProduct(product, { rank, source: sourceInfo, storeId: resolvedStoreI
         item_id: itemId,
         product_url: buildProductUrl(canonicalUrl, productId),
         name: productName,
-        gtin: getProperty(product, 'gtin'),
-        alternative_gtins: toNonEmptyArray(Array.isArray(alternativeGtins)
-            ? alternativeGtins.map((entry) => getProperty(entry, 'gtin') ?? entry)
-            : undefined),
         description: htmlToText(getProperty(product, 'description')),
         long_description_html: getProperty(product, 'longDescription'),
         long_description_text: htmlToText(getProperty(product, 'longDescription')),
         primary_image_url: firstImage,
-        image_urls: toNonEmptyArray(Array.isArray(images) ? images.map((image) => getProperty(image, 'url')) : undefined),
-        image_ids: toNonEmptyArray(Array.isArray(images) ? images.map((image) => getProperty(image, 'id')) : undefined),
+        image_urls: toNonEmptyArray(
+            Array.isArray(images) ? images.map((image) => getProperty(image, 'url')) : undefined,
+        ),
         category_ids: toNonEmptyArray(categories),
-        brand_names: toNonEmptyArray(Array.isArray(brands)
-            ? brands.map((brand) => getProperty(brand, 'name') || brand)
-            : undefined),
+        brand_names: toNonEmptyArray(
+            Array.isArray(brands) ? brands.map((brand) => getProperty(brand, 'name') || brand) : undefined,
+        ),
         quantity: getProperty(productDimensions, 'quantity'),
-        package_type: getProperty(productDimensions, 'packageType'),
-        weight: getProperty(productDimensions, 'weight'),
-        height: getProperty(productDimensions, 'height'),
-        length: getProperty(productDimensions, 'length'),
-        volume: getProperty(productDimensions, 'volume'),
-        origin_country: getProperty(productOrigin, 'country'),
-        origin_region: getProperty(productOrigin, 'region'),
-        allergens: toNonEmptyArray(getProperty(product, 'allergens')),
-        ingredients: toNonEmptyArray(getProperty(product, 'ingredients')),
         current_price: getProperty(currentPrice, 'value') ?? getProperty(product, 'price'),
         regular_price: getProperty(regularPrice, 'value') ?? getProperty(product, 'regularPrice'),
         promotion_price: getProperty(promotionPrice, 'value') ?? getProperty(product, 'promotionPrice'),
-        mylidl_price: getProperty(myLidlPrice, 'value'),
-        upcoming_price: getProperty(upcomingPrice, 'value') ?? getProperty(product, 'upcomingPrice'),
-        currency: getProperty(currentPrice, 'currency')
-            || getProperty(regularPrice, 'currency')
-            || getProperty(promotionPrice, 'currency')
-            || getProperty(myLidlPrice, 'currency')
-            || getProperty(upcomingPrice, 'currency'),
-        base_price_text: getProperty(currentPrice, 'basePriceText')
-            || getProperty(regularPrice, 'basePriceText')
-            || getProperty(promotionPrice, 'basePriceText'),
-        base_quantity_value: getProperty(getProperty(currentPriceInfo, 'baseQuantity'), 'value'),
-        base_quantity_unit: getProperty(getProperty(currentPriceInfo, 'baseQuantity'), 'unit'),
-        current_price_type: getProperty(currentPriceInfo, 'priceType'),
-        current_price_start_date: getProperty(currentPriceInfo, 'startDate'),
-        current_price_end_date: getProperty(currentPriceInfo, 'endDate'),
+        currency:
+            getProperty(currentPrice, 'currency') ||
+            getProperty(regularPrice, 'currency') ||
+            getProperty(promotionPrice, 'currency'),
+        base_price_text:
+            getProperty(currentPrice, 'basePriceText') ||
+            getProperty(regularPrice, 'basePriceText') ||
+            getProperty(promotionPrice, 'basePriceText'),
         stock_status_code: getProperty(product, 'stockStatusCode'),
-        merchandising_module: getProperty(merchandizeLayout, 'moduleDescription'),
-        aisle: getProperty(merchandizeLayout, 'aisle'),
-        tags: toNonEmptyArray(getProperty(product, 'tags')),
-        contains_alcohol: getProperty(product, 'containsAlcohol'),
-        bogo_info: cleanValue(getProperty(product, 'bogoInfo')),
     });
 }
 
@@ -724,7 +749,9 @@ function htmlToText(html) {
         $(element).append('\n');
     });
 
-    const lines = $('div').text()
+    const lines = $('div')
+        .first()
+        .text()
         .replace(/\r\n?/g, '\n')
         .split('\n')
         .map((line) => line.replace(/\s+/g, ' ').trim())
@@ -744,9 +771,7 @@ function toNonEmptyArray(value) {
 
 function cleanValue(value) {
     if (Array.isArray(value)) {
-        const cleanedArray = value
-            .map((entry) => cleanValue(entry))
-            .filter((entry) => entry !== undefined);
+        const cleanedArray = value.map((entry) => cleanValue(entry)).filter((entry) => entry !== undefined);
         return cleanedArray.length ? cleanedArray : undefined;
     }
 
@@ -788,6 +813,8 @@ function extractOffset(sourceValue, fallback) {
 function getResponseResults(response) {
     if (Array.isArray(response)) return response;
     if (!isRecord(response)) return undefined;
+
+    if (String(getProperty(response, 'type') || '').toLowerCase() === 'empty') return [];
 
     const resultContainer = getProperty(response, ['results', 'products', 'items', 'data']);
     if (Array.isArray(resultContainer)) return resultContainer;
@@ -840,8 +867,7 @@ function normalizeLidlUrl(value) {
 
     if (normalized.startsWith('//')) return `https:${normalized}`;
     if (/^https?:\/\//i.test(normalized)) return normalized;
-    if (/^(www\.)?lidl\.com(?:\/|$)/i.test(normalized)
-        || /^mobileapi\.lidl\.com(?:\/|$)/i.test(normalized)) {
+    if (/^(www\.)?lidl\.com(?:\/|$)/i.test(normalized) || /^mobileapi\.lidl\.com(?:\/|$)/i.test(normalized)) {
         return `https://${normalized}`;
     }
 
@@ -908,8 +934,12 @@ function isRetryableError(error) {
     if (error.name === 'AbortError' || error.name === 'TimeoutError') return true;
 
     const code = String(error.code || '').toUpperCase();
-    if (['ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']
-        .includes(code)) return true;
+    if (
+        ['ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(
+            code,
+        )
+    )
+        return true;
 
     return /timeout|timed out|network|socket|connection/i.test(getErrorMessage(error));
 }
@@ -924,28 +954,19 @@ function sleep(delayMs) {
     });
 }
 
-async function getRuntimeInput() {
-    const actorInput = await Actor.getInput();
-    if (isRecord(actorInput) && Object.keys(actorInput).length > 0) {
-        return actorInput;
-    }
+export {
+    buildPageUrl,
+    buildSearchApiPath,
+    extractDetailSlug,
+    fetchJson,
+    getProductIdentifier,
+    getResponseResults,
+    getRetryDelay,
+    mapProduct,
+    normalizeSearchProduct,
+    resolveSource,
+};
 
-    const fallbackPaths = [
-        new URL('../INPUT.json', import.meta.url),
-        path.join(process.cwd(), 'INPUT.json'),
-    ];
-
-    for (const fallbackPath of fallbackPaths) {
-        try {
-            const inputFile = await readFile(fallbackPath, 'utf8');
-            const parsedInput = JSON.parse(inputFile);
-            if (isRecord(parsedInput)) {
-                return parsedInput;
-            }
-        } catch {
-            // Try the next fallback location.
-        }
-    }
-
-    return {};
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+    await runActor();
 }

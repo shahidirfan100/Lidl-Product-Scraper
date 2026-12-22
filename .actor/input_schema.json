@@ -8,14 +8,14 @@
             "title": "Lidl URL",
             "type": "string",
             "description": "Supported examples: Lidl search URL, product list URL, product detail URL, or supported mobile API URL.",
-            "editor": "textfield",
-            "prefill": "https://www.lidl.com/q/search?q=milk"
+            "editor": "textfield"
         },
         "keyword": {
             "title": "Keyword",
             "type": "string",
             "description": "Search term used when URL is not provided.",
             "editor": "textfield",
+            "default": "milk",
             "prefill": "milk"
         },
         "results_wanted": {
@@ -24,7 +24,6 @@
             "description": "Maximum number of products to collect.",
             "minimum": 1,
             "default": 20,
-            "prefill": 20,
             "editor": "number"
         },
         "max_pages": {
@@ -33,8 +32,14 @@
             "description": "Safety cap for paginated requests.",
             "minimum": 1,
             "default": 5,
-            "prefill": 3,
             "editor": "number"
+        },
+        "storeId": {
+            "title": "Store ID",
+            "type": "string",
+            "description": "Store identifier recorded in output context.",
+            "default": "US01053",
+            "editor": "textfield"
         }
     },
     "required": [],

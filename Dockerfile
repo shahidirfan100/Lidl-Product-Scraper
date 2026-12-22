@@ -1,6 +1,6 @@
-FROM alpine:latest
+FROM node:22-alpine
 
-RUN apk add --no-cache nodejs npm ca-certificates
+RUN apk add --no-cache ca-certificates
 
 RUN addgroup app && adduser app -G app -D
 WORKDIR /home/app
@@ -9,7 +9,7 @@ USER app
 COPY --chown=app:app package*.json ./
 
 RUN npm --quiet set progress=false \
-    && npm install --omit=dev --include=optional \
+    && npm ci --omit=dev \
     && node -e "import('impit').then(m => console.log('impit OK:', Object.keys(m)))" \
     && rm -rf ~/.npm
 
